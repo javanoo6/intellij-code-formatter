@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.9
+
+- Auto-discover each repository's `.editorconfig` when `--editorconfig` is omitted, stopping at `root = true`, `.git`, `$HOME`, or `/`.
+- Group multi-repo requests by discovered `.editorconfig` root so a shared daemon applies each repository's own settings without cross-repo leakage.
+- Fall back to an isolated temporary project directory when no `.editorconfig` is present (e.g., repos without `.editorconfig` or loose files such as `~/Downloads`), avoiding unnecessary directory indexing.
+- Add multi-repo and loose-file EditorConfig auto-discovery integration tests.
+
 ## 0.0.8
 
 - Fix intermittent `IndexNotReadyException` failures during cold Java import cleanup.

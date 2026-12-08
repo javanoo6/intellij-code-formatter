@@ -24,6 +24,7 @@ import com.intellij.sh.psi.ShFile;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
@@ -35,8 +36,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -171,16 +176,46 @@ public class IdeaFormatterStarter implements ApplicationStarter {
 
     if (files.isEmpty()) throw new IllegalArgumentException("No source files specified.");
 
-    Path projectBase = editorConfigDir != null ? editorConfigDir : files.get(0).getParent();
+    if (editorConfigDir != null) {
+      processProjectBatch(editorConfigDir, editorConfigDir, files, doFormat, doOptimizeImports, doRearrange);
+      return;
+    }
+
+    Map<Path, List<Path>> batchesByEditorConfigDir = new LinkedHashMap<>();
+    List<Path> defaultFiles = new ArrayList<>();
+    for (Path file : files) {
+      Path normalizedFile = file.toAbsolutePath().normalize();
+      Path discoveredEditorConfigDir = findEditorConfigDir(normalizedFile);
+      if (discoveredEditorConfigDir != null) {
+        batchesByEditorConfigDir.computeIfAbsent(discoveredEditorConfigDir, ignored -> new ArrayList<>())
+            .add(normalizedFile);
+      } else {
+        defaultFiles.add(normalizedFile);
+      }
+    }
+
+    for (Map.Entry<Path, List<Path>> entry : batchesByEditorConfigDir.entrySet()) {
+      processProjectBatch(entry.getKey(), null, entry.getValue(), doFormat, doOptimizeImports, doRearrange);
+    }
+
+    if (!defaultFiles.isEmpty()) {
+      Path tempProjectDir = Files.createTempDirectory("ideaformatter-project-");
+      try {
+        processProjectBatch(tempProjectDir, null, defaultFiles, doFormat, doOptimizeImports, doRearrange);
+      } finally {
+        deleteQuietly(tempProjectDir);
+      }
+    }
+  }
+
+  private void processProjectBatch(Path projectBase, Path explicitEditorConfigDir, List<Path> files,
+                                   boolean doFormat, boolean doOptimizeImports, boolean doRearrange) throws Exception {
     Project project = invokeAndWait(() -> openProject(projectBase));
     if (project == null) throw new RuntimeException("Failed to open a temporary project at " + projectBase);
 
-    RemappedWorkspace remappedWorkspace = createRemappedWorkspace(editorConfigDir, files);
+    RemappedWorkspace remappedWorkspace = createRemappedWorkspace(explicitEditorConfigDir, files);
 
     try {
-      final boolean fmt = doFormat;
-      final boolean opt = doOptimizeImports;
-      final boolean rea = doRearrange;
       DumbService dumbService = DumbService.getInstance(project);
       while (true) {
         // Indexing can start between a worker's wait and its EDT invocation.
@@ -190,7 +225,7 @@ public class IdeaFormatterStarter implements ApplicationStarter {
           boolean completed = invokeAndWait(() -> WriteCommandAction.writeCommandAction(project).compute(() -> {
             if (dumbService.isDumb()) return false;
             for (Path filePath : remappedWorkspace.filesToProcess()) {
-              processFile(project, filePath, fmt, opt, rea);
+              processFile(project, filePath, doFormat, doOptimizeImports, doRearrange);
             }
             return true;
           }));
@@ -205,6 +240,65 @@ public class IdeaFormatterStarter implements ApplicationStarter {
       remappedWorkspace.cleanup();
       invokeAndWait(() -> ProjectManagerEx.getInstanceEx().forceCloseProject(project));
     }
+  }
+
+  private static Path findEditorConfigDir(Path file) {
+    String homeProp = System.getProperty("user.home");
+    Path userHome = homeProp != null && !homeProp.isEmpty()
+        ? Path.of(homeProp).toAbsolutePath().normalize()
+        : null;
+    Path dir = file.getParent();
+    Path outermostEditorConfigDir = null;
+    while (dir != null && dir.getParent() != null && !dir.equals(userHome)) {
+      Path candidate = dir.resolve(".editorconfig");
+      if (Files.isRegularFile(candidate)) {
+        outermostEditorConfigDir = dir;
+        if (hasRootTrue(candidate)) {
+          return dir;
+        }
+      }
+      if (Files.exists(dir.resolve(".git"))) {
+        return outermostEditorConfigDir;
+      }
+      dir = dir.getParent();
+    }
+    return outermostEditorConfigDir;
+  }
+
+  private static void deleteQuietly(Path path) {
+    try {
+      if (!Files.exists(path)) return;
+      try (var stream = Files.walk(path)) {
+        stream.sorted(Comparator.reverseOrder())
+            .map(Path::toFile)
+            .forEach(File::delete);
+      }
+    } catch (Exception ignored) {
+    }
+  }
+
+  private static boolean hasRootTrue(Path editorConfigFile) {
+    try {
+      for (String rawLine : Files.readAllLines(editorConfigFile, StandardCharsets.UTF_8)) {
+        String line = rawLine.trim();
+        if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) {
+          continue;
+        }
+        if (line.startsWith("[")) {
+          return false;
+        }
+        int eq = line.indexOf('=');
+        if (eq > 0) {
+          String key = line.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+          String value = line.substring(eq + 1).trim().toLowerCase(Locale.ROOT);
+          if ("root".equals(key)) {
+            return "true".equals(value);
+          }
+        }
+      }
+    } catch (Exception ignored) {
+    }
+    return false;
   }
 
   private RemappedWorkspace createRemappedWorkspace(Path editorConfigDir, List<Path> files) throws Exception {
