@@ -9,7 +9,7 @@ Using Neovim? See [intellij-formatter.nvim](https://github.com/javanoo6/intellij
 | Language | Extensions / Notes |
 |----------|--------------------|
 | Java | `.java` (`--format`, `--optimize-imports`, `--rearrange`) |
-| Python | `.py`, `.pyw`, `.pyi` (no Python interpreter required; import optimization is unsupported) |
+| Python | `.py`, `.pyw`, `.pyi` (`--format`, `--optimize-imports` sorts imports; unused-import removal is unsupported without a Python SDK) |
 | JSON | `.json`, `.jsonc`, `.json5` |
 | YAML | `.yaml`, `.yml` |
 | Shell / Bash | `.sh`, `.bash`, or shell shebangs (bundled [`shfmt` 3.14.1](https://github.com/mvdan/sh/releases/tag/v3.14.1)) |
@@ -44,7 +44,7 @@ java -jar formatter-cli-full.jar \
 | Option | Description |
 |--------|-------------|
 | `--format` | Reformat code using `.editorconfig` (or built-in defaults). |
-| `--optimize-imports` | Remove unused imports and sort remaining ones (Java). |
+| `--optimize-imports` | Remove unused imports and sort remaining ones (Java); sort imports (Python). |
 | `--rearrange` | Rearrange class members according to arrangement rules (Java). |
 | `--editorconfig <path>` | Force a specific `.editorconfig` file and use its parent directory as the style root (works even for files outside that directory). |
 | `--no-daemon` | Bypass the background daemon and run a one-shot JVM. |
@@ -67,7 +67,7 @@ Pass `--editorconfig /path/to/.editorconfig` to override auto-discovery explicit
 
 ### Python
 
-Uses JetBrains' Python Community Edition formatter and respects `.editorconfig` (including `[*.py]` indentation). No Python interpreter is required. Python import sorting and unused-import removal are not currently supported in the standalone temporary project.
+Uses JetBrains' Python Community Edition formatter and respects `.editorconfig` (including `[*.py]` indentation). No Python interpreter is required. `--optimize-imports` sorts Python imports; unused-import removal is not supported without a configured Python SDK.
 
 ### YAML and Bash / Shell
 

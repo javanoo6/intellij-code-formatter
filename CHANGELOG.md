@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.10
+
+- Verify and document Python import sorting with `--optimize-imports` (unused-import removal remains unsupported without a Python SDK).
+- Refresh README with Quick Start, CLI options table, and `0.0.9` EditorConfig discovery behavior.
+
 ## 0.0.9
 
 - Auto-discover each repository's `.editorconfig` when `--editorconfig` is omitted, stopping at `root = true`, `.git`, `$HOME`, or `/`.

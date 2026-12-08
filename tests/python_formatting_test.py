@@ -45,7 +45,10 @@ class PythonFormattingTest(FormatterTestCase):
                 "sample.py", "import sys\nimport os\n\nvalue=(sys.version,os.name)\n"
         )
         self.run_formatter("--format", "--optimize-imports", "--rearrange", source)
-        self.assertIn("value = (sys.version, os.name)", source.read_text())
+        self.assertEqual(
+                "import os\nimport sys\n\nvalue = (sys.version, os.name)\n",
+                source.read_text(),
+        )
 
     def test_existing_languages(self):
         samples = {
