@@ -85,15 +85,17 @@ indent_size = 2
 
 ## Daemon Mode
 
-By default, the first invocation extracts the bundled IntelliJ engine to `$TMPDIR` and starts a reusable background daemon JVM:
+By default, the first invocation extracts the bundled IntelliJ engine to the OS cache directory (`${XDG_CACHE_HOME:-$HOME/.cache}/intellij-formatter` on Linux, `~/Library/Caches/intellij-formatter` on macOS, `%LOCALAPPDATA%\intellij-formatter` on Windows; override with `INTELLIJ_FORMATTER_CACHE_DIR`) and starts a reusable background daemon JVM:
 
 ```text
 First call  (~5s): engine extracted, daemon started, file formatted
 Second call (<1s): connects to running daemon, file formatted immediately
 ```
 
-- Daemon port file: `$TMPDIR/intellij-formatter-daemon-*.port`
-- Daemon log file: `$TMPDIR/intellij-formatter-daemon-*.log`
+- Daemon port file: `<cache-dir>/intellij-formatter-daemon-*.port`
+- Daemon log file: `<cache-dir>/intellij-formatter-daemon-*.log`
+- Heap uncommit: the daemon runs with G1GC periodic heap shrinking (`-XX:+UseG1GC -XX:MaxHeapFreeRatio=20 -XX:MinHeapFreeRatio=10 -XX:G1PeriodicGCInterval=30000`) to return unused heap pages to the OS after 30s of idle.
+- Idle auto-shutdown: the daemon exits cleanly after 15 minutes of inactivity by default (configure with `INTELLIJ_FORMATTER_IDLE_TIMEOUT_MS`; set to `0` to disable).
 - Stop the daemon: `java -jar formatter-cli-full.jar --stop-daemon`
 - **Paths with spaces:** The daemon protocol currently splits arguments on whitespace; pass `--no-daemon` when formatting file or `--editorconfig` paths that contain spaces.
 

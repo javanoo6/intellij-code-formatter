@@ -35,7 +35,7 @@ public class Main implements Callable<Integer> {
 
   @Option(names = "--engine-dir",
       description = "Path to an already-unpacked IntelliJ engine directory. Defaults to ./engine/ next to the JAR, then to the bundled ZIP extracted to " +
-          "$TMPDIR.")
+          "the OS cache directory.")
   private Path engineDir;
 
   @Option(names = "--no-daemon",

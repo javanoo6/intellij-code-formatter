@@ -36,6 +36,7 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -115,14 +116,33 @@ public class IdeaFormatterStarter implements ApplicationStarter {
     worker.start();
   }
 
+  private static final int DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+
+  private static int resolveIdleTimeoutMs() {
+    String raw = System.getenv("INTELLIJ_FORMATTER_IDLE_TIMEOUT_MS");
+    if (raw == null || raw.isBlank()) {
+      return DEFAULT_IDLE_TIMEOUT_MS;
+    }
+    try {
+      return Math.max(0, Integer.parseInt(raw.trim()));
+    } catch (NumberFormatException ignored) {
+      return DEFAULT_IDLE_TIMEOUT_MS;
+    }
+  }
+
   private void runDaemon(Path portFile) {
     try (ServerSocket ss = new ServerSocket(0)) {
+      int idleTimeoutMs = resolveIdleTimeoutMs();
+      if (idleTimeoutMs > 0) {
+        ss.setSoTimeout(idleTimeoutMs);
+      }
       int port = ss.getLocalPort();
       // Atomic write: write to .tmp then rename so the CLI never reads a partial file
       Path tmp = Path.of(portFile + ".tmp");
       Files.writeString(tmp, port + "\n");
       Files.move(tmp, portFile, StandardCopyOption.ATOMIC_MOVE);
-      System.out.println("[daemon] listening on port " + port);
+      System.out.println("[daemon] listening on port " + port
+          + (idleTimeoutMs > 0 ? " (idle timeout: " + idleTimeoutMs + " ms)" : " (idle timeout: disabled)"));
 
       while (true) {
         try (Socket client = ss.accept()) {
@@ -172,6 +192,10 @@ public class IdeaFormatterStarter implements ApplicationStarter {
           } finally {
             requestFinished.set(true);
           }
+        } catch (SocketTimeoutException e) {
+          System.out.println("[daemon] idle timeout reached (" + idleTimeoutMs + " ms), shutting down.");
+          Files.deleteIfExists(portFile);
+          System.exit(0);
         } catch (Exception e) {
           System.err.println("[daemon] connection error: " + e.getMessage());
         }

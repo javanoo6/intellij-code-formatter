@@ -18,13 +18,14 @@ import java.util.zip.ZipInputStream;
  * daemon or spawns a subprocess that runs IdeaFormatterStarter.
  * <p>
  * Daemon mode (default): on first call the daemon JVM is started in the background
- * and its port written to $TMPDIR/intellij-formatter-daemon-{cacheKey}.port.
+ * and its port written to <cacheRoot>/intellij-formatter-daemon-{cacheKey}.port.
  * Subsequent calls connect directly, skipping the ~3-5s IntelliJ startup cost.
  * <p>
  * Engine resolution order:
  * 1. --engine-dir flag
  * 2. ./engine/ directory next to the running JAR
- * 3. Bundled engine/formatter-engine.zip extracted to $TMPDIR/intellij-formatter-engine/
+ * 3. Bundled engine/formatter-engine.zip extracted to the OS cache directory
+ *    (override with INTELLIJ_FORMATTER_CACHE_DIR; falls back to java.io.tmpdir)
  */
 public class FormatterLauncher {
 
@@ -142,9 +143,41 @@ public class FormatterLauncher {
     return 0;
   }
 
+  private static Path cacheRoot() {
+    String override = System.getenv("INTELLIJ_FORMATTER_CACHE_DIR");
+    if (override != null && !override.isBlank()) {
+      return Path.of(override.trim());
+    }
+    String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+    String home = System.getProperty("user.home");
+    if (os.contains("mac") && home != null && !home.isBlank()) {
+      return Path.of(home, "Library", "Caches", "intellij-formatter");
+    }
+    if (os.contains("win")) {
+      String localAppData = System.getenv("LOCALAPPDATA");
+      if (localAppData != null && !localAppData.isBlank()) {
+        return Path.of(localAppData, "intellij-formatter");
+      }
+      if (home != null && !home.isBlank()) {
+        return Path.of(home, "AppData", "Local", "intellij-formatter");
+      }
+    }
+    String xdgCache = System.getenv("XDG_CACHE_HOME");
+    if (xdgCache != null && !xdgCache.isBlank()) {
+      return Path.of(xdgCache.trim(), "intellij-formatter");
+    }
+    if (home != null && !home.isBlank()) {
+      return Path.of(home, ".cache", "intellij-formatter");
+    }
+    return Path.of(System.getProperty("java.io.tmpdir"), "intellij-formatter");
+  }
+
   private Path daemonPortFile() {
-    return Path.of(System.getProperty("java.io.tmpdir"),
-                   "intellij-formatter-daemon-" + cacheKey() + ".port");
+    return cacheRoot().resolve("intellij-formatter-daemon-" + cacheKey() + ".port");
+  }
+
+  private Path daemonLogFile() {
+    return cacheRoot().resolve("intellij-formatter-daemon-" + cacheKey() + ".log");
   }
 
   private Integer trySendToDaemon(Path portFile, List<Path> files) {
@@ -204,9 +237,9 @@ public class FormatterLauncher {
   // -------------------------------------------------------------------------
 
   private void startDaemon(Path engine, Path pluginsRoot, Path portFile) throws Exception {
+    Files.createDirectories(cacheRoot());
     List<String> cmd = buildDaemonCommand(engine, pluginsRoot, portFile);
-    Path logFile = Path.of(System.getProperty("java.io.tmpdir"),
-                           "intellij-formatter-daemon-" + cacheKey() + ".log");
+    Path logFile = daemonLogFile();
     ProcessBuilder pb = new ProcessBuilder(cmd);
     pb.redirectOutput(logFile.toFile());
     pb.redirectError(logFile.toFile());
@@ -220,8 +253,7 @@ public class FormatterLauncher {
       if (Files.exists(portFile)) return;
       Thread.sleep(100);
     }
-    Path logFile = Path.of(System.getProperty("java.io.tmpdir"),
-                           "intellij-formatter-daemon-" + cacheKey() + ".log");
+    Path logFile = daemonLogFile();
     throw new RuntimeException(
         "Daemon did not start within 30 seconds. Check log: " + logFile);
   }
@@ -243,7 +275,7 @@ public class FormatterLauncher {
   }
 
   private Path extractBundledEngine() throws Exception {
-    Path cacheDir = Path.of(System.getProperty("java.io.tmpdir"), cacheKey());
+    Path cacheDir = cacheRoot().resolve(cacheKey());
     if (Files.isDirectory(cacheDir) && Files.exists(cacheDir.resolve(".extracted"))) {
       return cacheDir;
     }
@@ -350,6 +382,11 @@ public class FormatterLauncher {
     cmd.add("-Dsplash=false");
     cmd.add("-Daether.connector.resumeDownloads=false");
     cmd.add("-Dcompose.swing.render.on.graphics=true");
+    cmd.add("-XX:+UseG1GC");
+    cmd.add("-XX:MaxHeapFreeRatio=20");
+    cmd.add("-XX:MinHeapFreeRatio=10");
+    cmd.add("-XX:G1PeriodicGCInterval=30000");
+    cmd.add("-XX:G1PeriodicGCSystemLoadThreshold=0");
     String xmx = System.getenv("INTELLIJ_FORMATTER_XMX");
     cmd.add("-Xmx" + (xmx != null && !xmx.isBlank() ? xmx.trim() : DEFAULT_XMX));
   }
@@ -392,8 +429,9 @@ public class FormatterLauncher {
 
     // Stable dirs (not random temp) so the CLI's shutdown hook never deletes them
     String key = cacheKey();
-    Path configDir = Path.of(System.getProperty("java.io.tmpdir"), "intellij-formatter-config-" + key);
-    Path systemDir = Path.of(System.getProperty("java.io.tmpdir"), "intellij-formatter-system-" + key);
+    Path root = cacheRoot();
+    Path configDir = root.resolve("intellij-formatter-config-" + key);
+    Path systemDir = root.resolve("intellij-formatter-system-" + key);
     Files.createDirectories(configDir);
     Files.createDirectories(systemDir);
 

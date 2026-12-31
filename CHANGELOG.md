@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.12
+
+- Extract the bundled IntelliJ engine, daemon config/system dirs, port file, and log to the OS cache directory by default (`${XDG_CACHE_HOME:-$HOME/.cache}/intellij-formatter` on Linux, `~/Library/Caches/intellij-formatter` on macOS, `%LOCALAPPDATA%\intellij-formatter` on Windows; override via `INTELLIJ_FORMATTER_CACHE_DIR`) instead of `/tmp` (`tmpfs` RAM on Linux).
+- Enable G1GC periodic heap shrinking and OS memory uncommit (`-XX:+UseG1GC -XX:MaxHeapFreeRatio=20 -XX:MinHeapFreeRatio=10 -XX:G1PeriodicGCInterval=30000 -XX:G1PeriodicGCSystemLoadThreshold=0`) so idle daemon heap pages are returned to the OS after 30s.
+- Add automatic daemon idle shutdown after 15 minutes of inactivity (configurable via `INTELLIJ_FORMATTER_IDLE_TIMEOUT_MS`; set `0` to disable).
+
 ## 0.0.11
 
 - Fix `Document is locked by write PSI operations` (`SEVERE`) errors during Markdown formatting of files containing both block quotes and tables by running `ReformatCodeProcessor` outside an outer `WriteCommandAction` and committing postponed PSI operations before saving.
