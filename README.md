@@ -92,8 +92,9 @@ First call  (~5s): engine extracted, daemon started, file formatted
 Second call (<1s): connects to running daemon, file formatted immediately
 ```
 
-- Daemon port file: `<cache-dir>/intellij-formatter-daemon-*.port`
+- Daemon port file: `<cache-dir>/intellij-formatter-daemon-*.port` (bound strictly to `127.0.0.1`)
 - Daemon log file: `<cache-dir>/intellij-formatter-daemon-*.log`
+- Cache auto-pruning: when a newer JAR extracts its engine, inactive older `intellij-formatter-{engine,config,system}-*` cache entries in `<cache-dir>` are pruned automatically.
 - Heap uncommit: the daemon runs with G1GC periodic heap shrinking (`-XX:+UseG1GC -XX:MaxHeapFreeRatio=20 -XX:MinHeapFreeRatio=10 -XX:G1PeriodicGCInterval=30000`) to return unused heap pages to the OS after 30s of idle.
 - Idle auto-shutdown: the daemon exits cleanly after 15 minutes of inactivity by default (configure with `INTELLIJ_FORMATTER_IDLE_TIMEOUT_MS`; set to `0` to disable).
 - Stop the daemon: `java -jar formatter-cli-full.jar --stop-daemon`

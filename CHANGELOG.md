@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.13
+
+- Bind the daemon `ServerSocket` strictly to loopback (`127.0.0.1`) instead of all network interfaces.
+- Place one-shot (`--no-daemon`) temporary `idea-config-*` and `idea-system-*` directories under the OS cache directory instead of `/tmp`.
+- Automatically prune inactive older `intellij-formatter-{engine,config,system}-*` cache entries when extracting a newer engine version.
+
 ## 0.0.12
 
 - Extract the bundled IntelliJ engine, daemon config/system dirs, port file, and log to the OS cache directory by default (`${XDG_CACHE_HOME:-$HOME/.cache}/intellij-formatter` on Linux, `~/Library/Caches/intellij-formatter` on macOS, `%LOCALAPPDATA%\intellij-formatter` on Windows; override via `INTELLIJ_FORMATTER_CACHE_DIR`) instead of `/tmp` (`tmpfs` RAM on Linux).

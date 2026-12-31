@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -131,7 +132,7 @@ public class IdeaFormatterStarter implements ApplicationStarter {
   }
 
   private void runDaemon(Path portFile) {
-    try (ServerSocket ss = new ServerSocket(0)) {
+    try (ServerSocket ss = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
       int idleTimeoutMs = resolveIdleTimeoutMs();
       if (idleTimeoutMs > 0) {
         ss.setSoTimeout(idleTimeoutMs);

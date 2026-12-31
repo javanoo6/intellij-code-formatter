@@ -303,7 +303,56 @@ public class FormatterLauncher {
     }
     Files.writeString(cacheDir.resolve(".extracted"), "ok");
     System.out.println("[formatter] Engine ready at " + cacheDir);
+    pruneStaleCacheEntries(cacheKey());
     return cacheDir;
+  }
+
+  private static boolean isDaemonAlive(Path portFile) {
+    if (!Files.exists(portFile)) return false;
+    try {
+      int port = Integer.parseInt(Files.readString(portFile).trim());
+      try (Socket s = new Socket()) {
+        s.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 200);
+        return true;
+      }
+    } catch (Exception ignored) {
+      return false;
+    }
+  }
+
+  private static void pruneStaleCacheEntries(String activeKey) {
+    Path root = cacheRoot();
+    if (!Files.isDirectory(root)) return;
+    java.util.Set<String> staleKeys = new java.util.HashSet<>();
+    try (var stream = Files.list(root)) {
+      stream.forEach(entry -> {
+        String name = entry.getFileName().toString();
+        String key = null;
+        if (name.startsWith(CACHED_ENGINE_DIR_PREFIX)) {
+          key = name;
+        } else if (name.startsWith("intellij-formatter-config-")) {
+          key = name.substring("intellij-formatter-config-".length());
+        } else if (name.startsWith("intellij-formatter-system-")) {
+          key = name.substring("intellij-formatter-system-".length());
+        } else if (name.startsWith("intellij-formatter-daemon-") && (name.endsWith(".port") || name.endsWith(".log"))) {
+          key = name.substring("intellij-formatter-daemon-".length(), name.lastIndexOf('.'));
+        }
+        if (key != null && !key.isBlank() && !key.equals(activeKey)) {
+          staleKeys.add(key);
+        }
+      });
+    } catch (Exception ignored) {
+      return;
+    }
+    for (String key : staleKeys) {
+      Path portFile = root.resolve("intellij-formatter-daemon-" + key + ".port");
+      if (isDaemonAlive(portFile)) continue;
+      deleteQuietly(root.resolve(key));
+      deleteQuietly(root.resolve("intellij-formatter-config-" + key));
+      deleteQuietly(root.resolve("intellij-formatter-system-" + key));
+      deleteQuietly(root.resolve("intellij-formatter-daemon-" + key + ".log"));
+      deleteQuietly(portFile);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -395,8 +444,10 @@ public class FormatterLauncher {
     List<String> cp = new ArrayList<>();
     collectJars(engine.resolve("lib"), cp);
 
-    Path configDir = Files.createTempDirectory("idea-config-");
-    Path systemDir = Files.createTempDirectory("idea-system-");
+    Path root = cacheRoot();
+    Files.createDirectories(root);
+    Path configDir = Files.createTempDirectory(root, "idea-config-");
+    Path systemDir = Files.createTempDirectory(root, "idea-system-");
 
     Runtime.getRuntime().addShutdownHook(new Thread(() -> {
       deleteQuietly(configDir);
