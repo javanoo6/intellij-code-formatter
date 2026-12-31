@@ -30,6 +30,8 @@ public class FormatterLauncher {
 
   private static final String ENGINE_RESOURCE = "/engine/formatter-engine.zip";
   private static final String CACHED_ENGINE_DIR_PREFIX = "intellij-formatter-engine-";
+  private static final int DEFAULT_DAEMON_TIMEOUT_MS = 300_000;
+  private static final String DEFAULT_XMX = "1024m";
 
   private final Path engineDirOverride;
   private final Path editorConfigPath;
@@ -37,16 +39,24 @@ public class FormatterLauncher {
   private final boolean optimizeImports;
   private final boolean rearrange;
   private final boolean noDaemon;
+  private final int daemonTimeoutMs;
 
   public FormatterLauncher(Path engineDirOverride, Path editorConfigPath,
                            boolean format, boolean optimizeImports, boolean rearrange,
                            boolean noDaemon) {
+    this(engineDirOverride, editorConfigPath, format, optimizeImports, rearrange, noDaemon, DEFAULT_DAEMON_TIMEOUT_MS);
+  }
+
+  public FormatterLauncher(Path engineDirOverride, Path editorConfigPath,
+                           boolean format, boolean optimizeImports, boolean rearrange,
+                           boolean noDaemon, int daemonTimeoutMs) {
     this.engineDirOverride = engineDirOverride;
     this.editorConfigPath = editorConfigPath;
     this.format = format;
     this.optimizeImports = optimizeImports;
     this.rearrange = rearrange;
     this.noDaemon = noDaemon;
+    this.daemonTimeoutMs = Math.max(0, daemonTimeoutMs);
   }
 
   // -------------------------------------------------------------------------
@@ -147,7 +157,7 @@ public class FormatterLauncher {
     }
     try (Socket s = new Socket()) {
       s.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2000);
-      s.setSoTimeout(60_000);
+      s.setSoTimeout(daemonTimeoutMs);
       PrintWriter out = new PrintWriter(
           new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8), true);
       BufferedReader in = new BufferedReader(
@@ -161,7 +171,12 @@ public class FormatterLauncher {
         return 1;
       }
       return null;
-    } catch (ConnectException | SocketTimeoutException e) {
+    } catch (SocketTimeoutException e) {
+      // The daemon is still alive and processing; do not delete its port file
+      // or spawn a duplicate daemon on the same system directory.
+      System.err.println("[formatter] ERROR: Timed out waiting for daemon after " + daemonTimeoutMs + " ms");
+      return 124;
+    } catch (ConnectException e) {
       // Daemon died without cleaning up its port file
       deleteQuietly(portFile);
       return null;
@@ -335,7 +350,8 @@ public class FormatterLauncher {
     cmd.add("-Dsplash=false");
     cmd.add("-Daether.connector.resumeDownloads=false");
     cmd.add("-Dcompose.swing.render.on.graphics=true");
-    cmd.add("-Xmx512m");
+    String xmx = System.getenv("INTELLIJ_FORMATTER_XMX");
+    cmd.add("-Xmx" + (xmx != null && !xmx.isBlank() ? xmx.trim() : DEFAULT_XMX));
   }
 
   private List<String> buildCommand(Path engine, Path pluginsRoot, List<Path> files) throws Exception {

@@ -46,6 +46,10 @@ public class Main implements Callable<Integer> {
       description = "Stop the background daemon and exit.")
   private boolean stopDaemon;
 
+  @Option(names = "--timeout-ms",
+      description = "Daemon socket read timeout in milliseconds (0 disables the client socket timeout; default: 300000).")
+  private Integer timeoutMs;
+
   @Parameters(paramLabel = "<file>", description = "Source files or directories to process.")
   private List<Path> files;
 
@@ -66,7 +70,13 @@ public class Main implements Callable<Integer> {
       System.err.println("Error: at least one file path is required.");
       return 1;
     }
-    return new FormatterLauncher(engineDir, editorConfigPath, format, optimizeImports, rearrange, noDaemon)
-        .launch(files);
+    if (timeoutMs != null && timeoutMs < 0) {
+      System.err.println("Error: --timeout-ms must be >= 0.");
+      return 1;
+    }
+    FormatterLauncher launcher = timeoutMs != null
+        ? new FormatterLauncher(engineDir, editorConfigPath, format, optimizeImports, rearrange, noDaemon, timeoutMs)
+        : new FormatterLauncher(engineDir, editorConfigPath, format, optimizeImports, rearrange, noDaemon);
+    return launcher.launch(files);
   }
 }

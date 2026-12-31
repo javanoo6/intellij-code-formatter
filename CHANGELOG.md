@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.11
+
+- Fix `Document is locked by write PSI operations` (`SEVERE`) errors during Markdown formatting of files containing both block quotes and tables by running `ReformatCodeProcessor` outside an outer `WriteCommandAction` and committing postponed PSI operations before saving.
+- Cancel in-flight daemon formatting requests via IntelliJ `ProgressIndicator` when the CLI client disconnects, preventing a timed-out large file from blocking subsequent requests in the daemon queue.
+- Raise the default daemon client socket timeout from 60s to 300s, add `--timeout-ms` to configure it, and return exit code `124` on socket timeout without deleting the daemon port file or spawning a duplicate daemon.
+- Increase default daemon JVM heap from `-Xmx512m` to `-Xmx1024m` (overridable via `INTELLIJ_FORMATTER_XMX`).
+- Add Markdown blockquote+table and daemon timeout/recovery integration tests.
+
 ## 0.0.10
 
 - Verify and document Python import sorting with `--optimize-imports` (unused-import removal remains unsupported without a Python SDK).

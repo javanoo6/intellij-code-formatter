@@ -11,12 +11,17 @@ import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.impl.NonProjectFileWritingAccessProvider;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ex.ProjectManagerEx;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.PsiManager;
@@ -25,6 +30,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
@@ -42,6 +48,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -98,7 +105,7 @@ public class IdeaFormatterStarter implements ApplicationStarter {
     }
     Thread worker = new Thread(() -> {
       try {
-        handleRequest(args.subList(1, args.size()));
+        handleRequest(args.subList(1, args.size()), new EmptyProgressIndicator());
         System.exit(0);
       } catch (Exception e) {
         die(e.getMessage());
@@ -132,11 +139,38 @@ public class IdeaFormatterStarter implements ApplicationStarter {
             Files.deleteIfExists(portFile);
             System.exit(0);
           }
+          EmptyProgressIndicator indicator = new EmptyProgressIndicator();
+          AtomicBoolean requestFinished = new AtomicBoolean(false);
+          Thread disconnectWatcher = new Thread(() -> {
+            try {
+              while (!requestFinished.get()) {
+                if (in.read() == -1) {
+                  if (!requestFinished.get()) {
+                    indicator.cancel();
+                  }
+                  return;
+                }
+              }
+            } catch (IOException ignored) {
+              if (!requestFinished.get()) {
+                indicator.cancel();
+              }
+            }
+          }, "ideaformatter-disconnect-watcher");
+          disconnectWatcher.setDaemon(true);
+          disconnectWatcher.start();
           try {
-            handleRequest(parseRequestLine(line));
+            handleRequest(parseRequestLine(line), indicator);
+            requestFinished.set(true);
             out.println("OK");
+          } catch (ProcessCanceledException e) {
+            requestFinished.set(true);
+            System.out.println("[daemon] Request cancelled (client disconnected)");
           } catch (Exception e) {
+            requestFinished.set(true);
             out.println("ERR " + e.getMessage());
+          } finally {
+            requestFinished.set(true);
           }
         } catch (Exception e) {
           System.err.println("[daemon] connection error: " + e.getMessage());
@@ -148,7 +182,7 @@ public class IdeaFormatterStarter implements ApplicationStarter {
     }
   }
 
-  private void handleRequest(List<String> args) throws Exception {
+  private void handleRequest(List<String> args, ProgressIndicator indicator) throws Exception {
     boolean doFormat = false;
     boolean doOptimizeImports = false;
     boolean doRearrange = false;
@@ -177,7 +211,7 @@ public class IdeaFormatterStarter implements ApplicationStarter {
     if (files.isEmpty()) throw new IllegalArgumentException("No source files specified.");
 
     if (editorConfigDir != null) {
-      processProjectBatch(editorConfigDir, editorConfigDir, files, doFormat, doOptimizeImports, doRearrange);
+      processProjectBatch(editorConfigDir, editorConfigDir, files, doFormat, doOptimizeImports, doRearrange, indicator);
       return;
     }
 
@@ -195,13 +229,15 @@ public class IdeaFormatterStarter implements ApplicationStarter {
     }
 
     for (Map.Entry<Path, List<Path>> entry : batchesByEditorConfigDir.entrySet()) {
-      processProjectBatch(entry.getKey(), null, entry.getValue(), doFormat, doOptimizeImports, doRearrange);
+      indicator.checkCanceled();
+      processProjectBatch(entry.getKey(), null, entry.getValue(), doFormat, doOptimizeImports, doRearrange, indicator);
     }
 
     if (!defaultFiles.isEmpty()) {
+      indicator.checkCanceled();
       Path tempProjectDir = Files.createTempDirectory("ideaformatter-project-");
       try {
-        processProjectBatch(tempProjectDir, null, defaultFiles, doFormat, doOptimizeImports, doRearrange);
+        processProjectBatch(tempProjectDir, null, defaultFiles, doFormat, doOptimizeImports, doRearrange, indicator);
       } finally {
         deleteQuietly(tempProjectDir);
       }
@@ -209,7 +245,9 @@ public class IdeaFormatterStarter implements ApplicationStarter {
   }
 
   private void processProjectBatch(Path projectBase, Path explicitEditorConfigDir, List<Path> files,
-                                   boolean doFormat, boolean doOptimizeImports, boolean doRearrange) throws Exception {
+                                   boolean doFormat, boolean doOptimizeImports, boolean doRearrange,
+                                   ProgressIndicator indicator) throws Exception {
+    indicator.checkCanceled();
     Project project = invokeAndWait(() -> openProject(projectBase));
     if (project == null) throw new RuntimeException("Failed to open a temporary project at " + projectBase);
 
@@ -218,21 +256,25 @@ public class IdeaFormatterStarter implements ApplicationStarter {
     try {
       DumbService dumbService = DumbService.getInstance(project);
       while (true) {
+        indicator.checkCanceled();
         // Indexing can start between a worker's wait and its EDT invocation.
-        // Check again under the write lock, and wait outside the EDT if needed.
+        // Check again on the EDT before formatting, and wait outside the EDT if needed.
         dumbService.waitForSmartMode();
+        indicator.checkCanceled();
         try {
-          boolean completed = invokeAndWait(() -> WriteCommandAction.writeCommandAction(project).compute(() -> {
+          boolean completed = invokeAndWait(() -> {
+            indicator.checkCanceled();
             if (dumbService.isDumb()) return false;
             for (Path filePath : remappedWorkspace.filesToProcess()) {
-              processFile(project, filePath, doFormat, doOptimizeImports, doRearrange);
+              indicator.checkCanceled();
+              processFile(project, filePath, doFormat, doOptimizeImports, doRearrange, indicator);
             }
             return true;
-          }));
+          });
           if (completed) break;
         } catch (IndexNotReadyException ignored) {
-          // VFS/PSI initialization can queue more indexing. Release the write
-          // lock before waiting, then retry the idempotent file operations.
+          // VFS/PSI initialization can queue more indexing. Release the EDT
+          // before waiting, then retry the idempotent file operations.
         }
       }
       invokeAndWait(() -> FileDocumentManager.getInstance().saveAllDocuments());
@@ -352,7 +394,9 @@ public class IdeaFormatterStarter implements ApplicationStarter {
   }
 
   private void processFile(Project project, Path filePath,
-                           boolean format, boolean optimizeImports, boolean rearrange) {
+                           boolean format, boolean optimizeImports, boolean rearrange,
+                           ProgressIndicator indicator) {
+    indicator.checkCanceled();
     VirtualFile vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(filePath);
     if (vf == null) {
       System.err.println("[formatter] SKIP (VirtualFile not found): " + filePath);
@@ -368,20 +412,27 @@ public class IdeaFormatterStarter implements ApplicationStarter {
     }
     System.out.println("[formatter] Processing: " + filePath.getFileName());
     NonProjectFileWritingAccessProvider.allowWriting(List.of(vf));
-    if (format) {
-      if (psiFile instanceof ShFile) {
-        ShellFormatter.format(psiFile);
-      } else {
-        new ReformatCodeProcessor(project, psiFile, null, false).runWithoutProgress();
+    ProgressManager.getInstance().runProcess(() -> {
+      if (format) {
+        if (psiFile instanceof ShFile) {
+          WriteCommandAction.runWriteCommandAction(project, () -> ShellFormatter.format(psiFile));
+        } else {
+          // Run outside an outer WriteCommandAction so post-format processors
+          // (e.g. Markdown TablePostFormatProcessor) do not see a PSI-locked document.
+          new ReformatCodeProcessor(project, psiFile, null, false).runWithoutProgress();
+        }
       }
-    }
-    if (optimizeImports) optimizeImports(project, psiFile);
-    if (rearrange) new RearrangeCodeProcessor(psiFile).runWithoutProgress();
+      if (optimizeImports) optimizeImports(project, psiFile);
+      if (rearrange) new RearrangeCodeProcessor(psiFile).runWithoutProgress();
+    }, indicator);
 
-    // Explicitly save this file's document — saveAllDocuments() is unreliable
-    // across project open/close cycles in a long-lived daemon JVM
+    // Commit any postponed PSI operations and explicitly save this file's document —
+    // saveAllDocuments() is unreliable across project open/close cycles in a long-lived daemon JVM.
     Document doc = FileDocumentManager.getInstance().getDocument(vf);
     if (doc != null) {
+      PsiDocumentManager psiDocumentManager = PsiDocumentManager.getInstance(project);
+      psiDocumentManager.doPostponedOperationsAndUnblockDocument(doc);
+      psiDocumentManager.commitDocument(doc);
       FileDocumentManager.getInstance().saveDocument(doc);
     }
   }
@@ -391,7 +442,7 @@ public class IdeaFormatterStarter implements ApplicationStarter {
       // JavaImportOptimizer can optimize plain PsiJavaFile instances directly.
       // OptimizeImportsProcessor skips Java files outside configured source roots,
       // which is common for our lightweight temporary projects.
-      new JavaImportOptimizer().processFile(psiFile).run();
+      WriteCommandAction.runWriteCommandAction(project, () -> new JavaImportOptimizer().processFile(psiFile).run());
       return;
     }
 
